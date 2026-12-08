@@ -1,0 +1,80 @@
+name: iOS Profile Manager build
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: [ios-source.zip, .github/workflows/ios-app-build.yml]
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Set up pinned SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 10.0.404
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Download and verify commit-pinned source
+        shell: python
+        run: |
+          import hashlib, json, os, pathlib, stat, time, urllib.request, zipfile
+          root = pathlib.Path(os.environ['GITHUB_WORKSPACE']).resolve()
+          url = 'https://raw.githubusercontent.com/{}/{}/ios-source.zip'.format(os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_SHA'])
+          for attempt in range(4):
+              try:
+                  data = urllib.request.urlopen(url, timeout=60).read(20 * 1024 * 1024)
+                  break
+              except Exception:
+                  if attempt == 3: raise
+                  time.sleep(2)
+          expected = '579363710ed2ea2ac86f98c64186b2143e05d98e3e8129ec869c4516928a7f18'
+          assert hashlib.sha256(data).hexdigest() == expected, 'Source archive hash mismatch'
+          archive = root / 'ios-source.zip'
+          archive.write_bytes(data)
+          with zipfile.ZipFile(archive) as z:
+              infos = z.infolist()
+              assert len(infos) <= 512 and sum(i.file_size for i in infos) <= 20 * 1024 * 1024
+              names = [i.filename for i in infos]
+              assert len(set(n.casefold() for n in names)) == len(names), 'Duplicate entries'
+              for item in infos:
+                  path = pathlib.PurePosixPath(item.filename)
+                  assert not path.is_absolute() and '..' not in path.parts and '\\' not in item.filename and ':' not in item.filename
+                  assert not stat.S_ISLNK(item.external_attr >> 16)
+                  assert (root / item.filename).resolve().is_relative_to(root)
+              manifest = json.loads(z.read('CI-SOURCE-MANIFEST.json'))
+              assert manifest['format'] == 1
+              records = manifest['files']
+              assert set(names) == {r['path'] for r in records} | {'CI-SOURCE-MANIFEST.json'}
+              for record in records:
+                  content = z.read(record['path'])
+                  assert len(content) == record['size'] and hashlib.sha256(content).hexdigest() == record['sha256']
+              z.extractall(root)
+          print('Verified source SHA-256:', expected, 'Files:', len(records))
+      - name: Build arm64 app and run simulator Core smoke checks
+        shell: bash
+        run: bash tools/build_ios_app.sh
+      - name: Upload app, sources and actual build evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iChanger-iOS-preview
+          path: |
+            artifacts/ios-app/*.ipa
+            artifacts/ios-app/*.json
+            artifacts/ios-app/*.png
+            artifacts/ios-app/*.txt
+            artifacts/ios-app/*.log
+            artifacts/ios-app/*.binlog
+            artifacts/ios-app/ios-source.zip
+          if-no-files-found: warn
+          retention-days: 14

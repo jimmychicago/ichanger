@@ -1,6 +1,6 @@
 # iChanger — Modular Device Profile Manager
 
-Repository gồm source tweak gốc và Profile Core mới. **Bản hiện tại chạy Profile Core trên Windows; chưa có UI mới, runtime injection hay backup/restore engine. NOT TESTED ON DEVICE.** Không dùng các `.deb` cũ làm release cho iOS 18.1.1/RootHide.
+Repository gồm source tweak gốc và Profile Core mới. Core/CLI đã build/test trên Windows và macOS. Target **iOS Profile Manager preview** mới ở `ios/iChanger.App`, dùng UIKit và cùng Core .NET; xem `docs/IOS_APP_BUILD.md` trong source archive. Chưa có runtime injection hoặc backup/restore engine. Chỉ ghi nhận device QA khi có báo cáo chạy thật. Không dùng các `.deb` cũ làm release cho iOS 18.1.1/RootHide.
 
 Build cloud: xem tab **Actions → Profile Core build** trong fork. Workflow build/test trên Windows và macOS, xuất CLI cùng báo cáo kiểm chứng. Mã Core được chuyển qua browser trong `ci-source.zip`; giải nén để có source tree đầy đủ. Chi tiết trong `docs/GITHUB_BUILD.md` bên trong archive. macOS Core build chưa phải bản cài iOS.
 
