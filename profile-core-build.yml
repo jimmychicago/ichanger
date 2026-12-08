@@ -1,0 +1,109 @@
+name: Profile Core build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: [ci-source.zip, .github/workflows/profile-core-build.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: Core - ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Set up pinned .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: 10.0.404
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Download and verify commit-pinned source
+        shell: python
+        run: |
+          import hashlib, json, os, pathlib, stat, time, urllib.request, zipfile
+          root = pathlib.Path(os.environ['GITHUB_WORKSPACE']).resolve()
+          url = 'https://raw.githubusercontent.com/{}/{}/ci-source.zip'.format(os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_SHA'])
+          for attempt in range(4):
+              try:
+                  data = urllib.request.urlopen(url, timeout=60).read(20 * 1024 * 1024)
+                  break
+              except Exception:
+                  if attempt == 3: raise
+                  time.sleep(2)
+          expected = '4502cff544023d76ba3d32d4b162b02f490c33e9b79347fea34dbf72e0d004ff'
+          assert hashlib.sha256(data).hexdigest() == expected, 'Source archive hash mismatch'
+          archive = root / 'ci-source.zip'
+          archive.write_bytes(data)
+          with zipfile.ZipFile(archive) as z:
+              infos = z.infolist()
+              assert len(infos) <= 512 and sum(i.file_size for i in infos) <= 20 * 1024 * 1024
+              names = [i.filename for i in infos]
+              assert len(set(n.casefold() for n in names)) == len(names), 'Duplicate entries'
+              for item in infos:
+                  path = pathlib.PurePosixPath(item.filename)
+                  assert not path.is_absolute() and '..' not in path.parts and '\\' not in item.filename and ':' not in item.filename
+                  assert not stat.S_ISLNK(item.external_attr >> 16)
+                  assert (root / item.filename).resolve().is_relative_to(root)
+              manifest = json.loads(z.read('CI-SOURCE-MANIFEST.json'))
+              assert manifest['format'] == 1
+              records = manifest['files']
+              assert set(names) == {r['path'] for r in records} | {'CI-SOURCE-MANIFEST.json'}
+              for record in records:
+                  content = z.read(record['path'])
+                  assert len(content) == record['size'] and hashlib.sha256(content).hexdigest() == record['sha256']
+              z.extractall(root)
+          print('Verified source SHA-256:', expected, 'Files:', len(records))
+      - name: Prepare isolated test directories
+        run: |
+          $testRoot = Join-Path $env:RUNNER_TEMP 'ichanger-ci-tests'
+          New-Item -ItemType Directory -Force -Path $testRoot | Out-Null
+          "TMPDIR=$testRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "TEMP=$testRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "TMP=$testRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          New-Item -ItemType Directory -Force -Path artifacts/ci/test-results | Out-Null
+          Copy-Item -LiteralPath ci-source.zip -Destination artifacts/ci/ci-source.zip
+      - name: Locked restore
+        run: dotnet restore iChanger.slnx --locked-mode
+      - name: Release build
+        run: dotnet build iChanger.slnx --no-restore -c Release -warnaserror
+      - name: Core tests including process-crash recovery
+        run: dotnet test windows/iChanger.Core.Tests/iChanger.Core.Tests.csproj --no-build --no-restore -c Release --results-directory artifacts/ci/test-results --logger 'trx;LogFileName=core.trx'
+      - name: Contract validation
+        run: |
+          python -m pip install 'jsonschema[format]==4.26.0'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/run_python_tests.py tests/contracts artifacts/ci/test-results/contracts.json
+      - name: Publish CLI
+        run: dotnet publish windows/iChanger.Cli/iChanger.Cli.csproj --no-build --no-restore -c Release --self-contained false -o artifacts/ci/cli
+      - name: Published CLI integration tests
+        run: |
+          $launcher = if ($IsWindows) { 'iChanger.Cli.exe' } else { 'iChanger.Cli' }
+          $env:ICHANGER_CLI = Join-Path $env:GITHUB_WORKSPACE "artifacts/ci/cli/$launcher"
+          python tools/run_python_tests.py tests/integration artifacts/ci/test-results/cli.json
+      - name: Record build evidence
+        run: python tools/ci_report.py
+      - name: Upload CLI, source and verification results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ runner.os }}-${{ runner.arch }}-profile-core
+          path: artifacts/ci/
+          if-no-files-found: warn
+          retention-days: 14
