@@ -39,7 +39,7 @@ jobs:
               except Exception:
                   if attempt == 3: raise
                   time.sleep(2)
-          expected = '64070fb27c3661e0453d66669ef354dda7bdf6c35bf026807d84b0b0b88aa904'
+          expected = 'ea9b9242453733fb698740f9ad94116ad2b8f49e1c803949724e1c237dbb89e5'
           assert hashlib.sha256(data).hexdigest() == expected, 'Source archive hash mismatch'
           archive = root / 'ios-source.zip'
           archive.write_bytes(data)
