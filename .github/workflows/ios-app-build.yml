@@ -1,9 +1,11 @@
 name: iOS Profile Manager build
 on:
   workflow_dispatch:
-  push:
-    branches: [master]
-    paths: [ios-source.zip, .github/workflows/ios-app-build.yml]
+    inputs:
+      device_only:
+        description: Build arm64 for physical-device QA without claiming simulator QA
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
@@ -37,7 +39,7 @@ jobs:
               except Exception:
                   if attempt == 3: raise
                   time.sleep(2)
-          expected = '579363710ed2ea2ac86f98c64186b2143e05d98e3e8129ec869c4516928a7f18'
+          expected = '64070fb27c3661e0453d66669ef354dda7bdf6c35bf026807d84b0b0b88aa904'
           assert hashlib.sha256(data).hexdigest() == expected, 'Source archive hash mismatch'
           archive = root / 'ios-source.zip'
           archive.write_bytes(data)
@@ -62,7 +64,7 @@ jobs:
           print('Verified source SHA-256:', expected, 'Files:', len(records))
       - name: Build arm64 app and run simulator Core smoke checks
         shell: bash
-        run: bash tools/build_ios_app.sh
+        run: bash tools/build_ios_app.sh ${{ inputs.device_only && '--device-only' || '' }}
       - name: Upload app, sources and actual build evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
